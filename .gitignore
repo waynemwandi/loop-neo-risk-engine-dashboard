@@ -1,1 +1,8 @@
 .env
+.github
+.venv/
+__pycache__/
+*.py[cod]
+logs/
+output/
+.vscode/
