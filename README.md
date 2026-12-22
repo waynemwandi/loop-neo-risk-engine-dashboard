@@ -1,108 +1,85 @@
-# Financial Crime Report email scraper
+# Financial Crime Risk Monitor
 
-Read daily risk reports through Microsoft Graph and export their complete email
-bodies for analysis. Uses the app credentials in the project-root `.env`.
+Local Streamlit dashboard with two pages: **Overview** and **Rule Explorer**.
+Uses the existing Microsoft Graph scraper, historical report exports, SQLite
+and the versioned NEO Risk Rules Master. LOOP colours are used throughout.
 
-Matches all three criteria:
+## Run
 
-- From: `loopdfsbot@ncbagroup.com`
-- To: `DigitalBusinessOperationalRiskManagement1@ncbagroup.com`
-- Subject: `Financial Crime Report Risk Engine Insights – 17 Dec 2026`, with any
-  valid daily date. Hyphens, en dashes, em dashes, and single-digit days are accepted.
-
-Replies, forwards, other senders, and other recipients are excluded. Dates come
-from the subject, so a delayed report is still identified by its report date.
-
-## Setup (Git Bash, Python 3.10+)
+From the project directory in Git Bash:
 
 ```bash
-python -m venv .venv
-source .venv/Scripts/activate
-python -m pip install -r requirements.txt
+# Install once, if needed.
+.venv/Scripts/python.exe -m pip install -r requirements.txt
+
+# Import local data, check Outlook, and open the dashboard.
+python run_dashboard.py
 ```
 
-Keep the existing credentials in `.env` and add the receiving mailbox:
+Open **http://127.0.0.1:8501**. Stop with Ctrl+C. The launcher uses `.venv` if your
+current Python lacks the dependencies. It never installs packages for you.
+For a new environment, create it with `python -m venv .venv` first.
+
+Overview shows rule-summary hits and amounts, activity trends, ranked rules,
+the latest dormant snapshot and reporting completeness. Select a KPI or rule
+to investigate it in Rule Explorer. Select evidence rows to inspect raw values
+and download the original email. Configuration shows every operation; source
+fields, parameter discrepancies and workbook updates are expandable.
+
+## Data and refresh
+
+Keep the existing `.env` values:
 
 ```dotenv
 MICROSOFT_GRAPH_TENANT_ID=your-tenant-id
 MICROSOFT_GRAPH_CLIENT_ID=your-app-client-id
 MICROSOFT_GRAPH_CLIENT_SECRET=your-client-secret
 MICROSOFT_GRAPH_MAILBOX=receiving-mailbox@ncbagroup.com
+# Optional overrides:
+# NEO_MASTER_PATH=C:/path/to/NEO Master.xlsx
+# REPORT_DUE_HOUR=14
+# REPORTING_START_DATE=2026-08-12
 ```
 
-Use a real user/shared mailbox that receives messages sent to the distribution
-list. A distribution list has no inbox of its own. If the supplied recipient
-address actually belongs to a shared mailbox, it can be used as the mailbox.
-The mailbox must retain the distribution list in the message's To recipients.
+The app needs Microsoft Graph **Mail.Read application permission** with admin
+consent and access to the receiving mailbox. A distribution list has no inbox.
 
-The Entra application needs **Microsoft Graph → Application permissions →
-Mail.Read**, tenant administrator consent, and access to the selected Exchange
-Online mailbox. `Mail.ReadBasic.All` cannot read message bodies. The scraper uses
-client credentials; it does not sign in a user or use `/me`. See Microsoft's
-[app authentication documentation](https://learn.microsoft.com/en-us/graph/auth-v2-service)
-and [Mail.Read permission reference](https://learn.microsoft.com/en-us/graph/permissions-reference#mailread).
-
-## Run
+The existing Windows task checks at 10:30 Nairobi, hourly for 12 hours and at
+logon. Failed runs retry three times, 15 minutes apart. The PC must be awake
+and the user logged in; the browser can be closed. Startup also checks Outlook.
 
 ```bash
-# All matching daily reports, including historical dates.
-python main.py
-
-# Export only the report dated 17 December, regardless of delivery date.
-python main.py --date 2026-12-17
-
-# Override the mailbox without changing .env.
-python main.py --mailbox receiving-mailbox@ncbagroup.com --date 2026-12-17
+python refresh.py                              # Retrieve and ingest
+python refresh.py --local-only                 # Ingest existing exports
+python refresh.py --local-only --master "C:/path/to/Master.xlsx"
+python refresh.py --install-schedule           # Install/repair native task
+python run_dashboard.py --no-schedule          # Local-only viewing
+python main.py --date 2026-12-17                # Original scraper still works
 ```
 
-`.env` is loaded relative to `main.py`; existing environment variables take
-precedence. The program makes one scrape per invocation. Run it daily with an
-external scheduler if needed. Without `--date`, it finds all matching reports
-without requiring daily edits. Repeated runs overwrite the same message's export
-files using a stable ID; each run creates a new log.
+Refresh scans all matching message metadata to catch late historical reports,
+downloads only new/changed bodies, and updates existing records without
+duplication. Errors, statistics and timestamps are recorded in SQLite and logs.
+Failed sources retry automatically. Older source versions and refresh history
+remain available. Daily completeness includes weekends; missing/failed reports
+stay unavailable rather than becoming zero activity.
 
-## Output
+Original exports are in `output/emails/`; structured data and Master snapshots
+are in `data/`; timestamped Nairobi-time logs are in `logs/`. These and `.env`
+are excluded from Git. The original workbook is never edited. A database backup
+from before the cleanup is retained under `data/backups/`.
 
-Each run creates a UTF-8 log using Nairobi time (UTC+3), for example:
+## Limits and maintenance
 
-```text
-logs/financial_crime_2026-12-18_10-00AM.log
-```
+Totals use Consumer/Merchant rule summaries only, without adding overlapping
+top-ten, top-20 or rolling 14-day sections. Amounts can still overlap between
+rules; no unique transaction total or currency is provided. Customer visibility
+is limited to published lists. Configured channels/actions are not observed
+transaction channels/outcomes. The Master is a snapshot, not configuration
+history. Contradictions remain visible. See [data notes](docs/data-notes.md).
 
-The log includes progress, errors, and the **complete readable email body**
-between `BEGIN EMAIL BODY` / `END EMAIL BODY` markers. Console output contains
-progress and errors. Runs started in the same minute get a numbered log prefix.
+The code has one UI (`dashboard.py`), one refresh/scheduling entry point
+(`refresh.py`), two data modules (`utils/ingestion.py`, `utils/storage.py`) and
+the original scraper helpers. The existing schema is retained to protect history.
 
-Matching emails are also saved under `output/emails/`:
-
-```text
-financial_crime_2026-12-17_<message-hash>.txt
-financial_crime_2026-12-17_<message-hash>.html
-financial_crime_2026-12-17_<message-hash>.json
-```
-
-- `.txt`: readable body, keeping table cells separated by tabs.
-- `.html`: original HTML body, when the email contains HTML.
-- `.json`: Graph message including its complete body, sender, recipients,
-  received timestamp, message ID, report date, and export timestamp.
-
-Only metadata is paged initially; full bodies are fetched for exact matches.
-Queries cover all mailbox folders, including Deleted Items. Requests have
-timeouts and up to three retries for throttling/transient failures. All mail
-operations are read-only: messages are not moved, deleted, or marked read. See
-[Microsoft's message API](https://learn.microsoft.com/en-us/graph/api/user-list-messages?view=graph-rest-1.0).
-
-Credentials and access tokens are never logged. `.env`, logs, body exports,
-Python caches, and the local virtual environment are excluded from Git.
-
-Exit codes: `0` = reports exported, `1` = configuration/API/export failure,
-`2` = no matching reports, `130` = interrupted.
-
-## Focused verification
-
-```bash
-python -m unittest discover -s tests -v
-```
-
-The small offline suite covers date/sender/recipient matching, paginated Graph
-retrieval, body exports, and timestamped logs. It never uses real credentials.
+Optional focused checks: `.venv/Scripts/python.exe -m unittest discover -s tests -v`.

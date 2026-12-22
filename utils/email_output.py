@@ -32,7 +32,7 @@ def setup_logging(log_dir):
             continue
     else:
         raise OSError("Unable to create a unique run log.")
-    logger = logging.getLogger("financial_crime_scraper")
+    logger = logging.getLogger(f"financial_crime_scraper.{log_path.stem}")
     logger.setLevel(logging.INFO)
     logger.propagate = False
     formatter = NairobiFormatter("%(asctime)s %(levelname)s %(message)s")

@@ -120,14 +120,14 @@ class MicrosoftGraphClient:
         })
         self.logger.info("Authenticated with Microsoft Graph.")
 
-    def iter_reports(self, requested_date=None):
+    def iter_reports(self, requested_date=None, should_download=None):
         """Page through candidates, downloading full bodies only for exact matches."""
         self.authenticate()
         mailbox_url = f"{GRAPH_URL}/users/{quote(self.mailbox, safe='')}/messages"
         url = mailbox_url
         params = {
             "$filter": f"from/emailAddress/address eq '{SENDER}' and startswith(subject,'{SUBJECT_PREFIX}')",
-            "$select": "id,subject,from,toRecipients,receivedDateTime,internetMessageId",
+            "$select": "id,subject,from,toRecipients,receivedDateTime,internetMessageId,changeKey",
             "$top": 100,
         }
         seen = set()
@@ -145,9 +145,11 @@ class MicrosoftGraphClient:
                 if report_date is None or message["id"] in seen:
                     continue
                 seen.add(message["id"])
+                if should_download is not None and not should_download(message, report_date):
+                    continue
                 full_message = self._request(
                     "GET", f"{mailbox_url}/{quote(message['id'], safe='')}",
-                    params={"$select": "id,subject,from,toRecipients,ccRecipients,receivedDateTime,internetMessageId,body"},
+                    params={"$select": "id,subject,from,toRecipients,ccRecipients,receivedDateTime,internetMessageId,changeKey,body"},
                 )
                 if matching_report_date(full_message, requested_date) == report_date:
                     yield full_message, report_date
